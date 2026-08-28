@@ -1,26 +1,34 @@
 /**
  * Feature: table semantics for the spell lists on the SPELLS tab.
  *
- * One table per spell level — each level has its own list and its own header
- * row, which is why "Add New 1st Level Spell" sits between them rather than
- * inside any table.
+ * One table per spell level — each level has its own `.spell-list` and its own
+ * header row (`.spell-level__header-row`, a sibling), which is why "Add New 1st
+ * Level Spell" sits between the lists rather than inside any table.
  *
- *   .spell-list                       one per level
- *     .list__list
- *       .list__item
- *         .spell-item                 the row
- *           .spell-item__top
- *             .spell-item__prepare-name-chips   name, chat button, ritual /
- *                                               concentration chips
- *             .spell-item__range                "10 feet"
- *             .spell-item__attack | __dc        to-hit, or a save like DEX 13
- *             .spell-item__damage-list |        "1d8"
- *               __healing
- *             .spell-item__icons                edit, expand
+ * A row is a flat run of sibling divs directly under `.spell-item`, the same
+ * shape the COMBAT tab's attacks now use:
+ *
+ *   .spell-item  (.spell-item--list | .spell-item--card)   whole row is clickable
+ *     .spell-item__name-chips        name, prepared toggle, chat button, chips
+ *     .spell-item__range             "10 feet"
+ *     .spell-item__hit-dc            to-hit, or a save like DEX 13
+ *     .spell-item__damage            "1d8" (damage and healing merged)
+ *     .spell-item__fullscreen-action casting time, fullscreen layout only
+ *     .spell-item__icon-buttons      chat (card view), edit, expand
+ *     .spell-item__second-row        card layout only
+ *     .spell-item__expanded          source + description, only while expanded
  *
  * Column names come from Roll20's own header spans (Name / Range / Hit / DC /
- * Damage) rather than being invented, with "Actions" added for the icons,
- * which it does not label.
+ * Damage) rather than being invented, with "Actions" added for the icons.
+ *
+ * Roll20 renames these `spell-item__*` classes on roughly every deploy — the
+ * previous set (`.spell-item__top`, `.spell-item__prepare-name-chips`,
+ * `.spell-item__attack`/`__dc`, `.spell-item__damage-list`/`__healing`,
+ * `.spell-item__icons`) all disappeared at once and left the table silently
+ * unbuilt. So this now follows the attacks-table pattern: bail only when the
+ * name column itself is missing, and build the table from whatever other cells
+ * are found, filling the gaps. A partial rename then costs a column, not the
+ * whole table, and the 5 s summary shouts on the console when nothing enhanced.
  *
  * Cells are conditional: a cantrip like Prestidigitation has a name, a range
  * and icons and nothing else. Missing cells get a real empty filler, not just
@@ -41,20 +49,27 @@
 
   const SEL_LIST = ".spell-list";
   const SEL_ROW = SEL_LIST + " .spell-item";
-  const SEL_TOP = ".spell-item__top";
+  const SEL_NAME = ".spell-item__name-chips";
   const SEL_HEADER = "[class*='spells__table-header']";
 
   const COLUMNS = ["Name", "Range", "Hit / DC", "Damage", "Actions"];
 
-  // Slot selectors in DOM order, each paired with its column. Several are
-  // alternatives — a spell has either an attack roll or a save DC, and either
-  // damage or healing.
-  const SLOTS = [
+  // Direct-child cells in DOM order, each paired with its column. Column 1 is
+  // the row header (the name). Column 6 is a trailing headerless cell: the
+  // expanded block only exists while a row is open, so naming a column for it
+  // is worse than leaving it unnamed.
+  const CELLS = [
     [".spell-item__range", 2],
-    [".spell-item__attack, .spell-item__dc", 3],
-    [".spell-item__damage-list, .spell-item__healing", 4],
-    [".spell-item__icons", 5],
+    [".spell-item__hit-dc", 3],
+    [".spell-item__damage", 4],
+    [".spell-item__icon-buttons", 5],
+    [".spell-item__expanded", 6],
   ];
+
+  // Direct children that are not cells and must not be counted as one.
+  const SEL_NON_CELL = ".spell-item__fullscreen-action, .spell-item__second-row";
+
+  const COLUMN_COUNT = COLUMNS.length + 1;
 
   let validated = 0;
   let skipped = 0;
@@ -84,60 +99,62 @@
   enhance(SEL_ROW, (row) => {
     if (!markOnce(row, "spells-table")) return;
 
-    const top = row.querySelector(SEL_TOP);
-    const name = row.querySelector(".spell-item__prepare-name-chips");
+    const name = row.querySelector(SEL_NAME);
 
-    // Fail safe: an unrecognised row keeps Roll20's markup untouched.
-    if (!top || !name) {
+    // Fail safe: without a name column there is no row header to hang a table
+    // on, so leave Roll20's markup untouched rather than half-build one.
+    if (!name) {
       skipped++;
       return;
     }
 
     row.setAttribute("role", "row");
-    presentational(top);
 
-    // Column 1: the spell's name, with its send-to-chat button and any ritual
-    // or concentration chips.
+    // Column 1: the spell's name, with its prepared toggle, send-to-chat
+    // button and any ritual / concentration chips.
     name.setAttribute("role", "rowheader");
     setColumn(name, 1);
 
-    for (let i = 0; i < SLOTS.length; i++) {
-      const [selector, column] = SLOTS[i];
-      const cell = top.querySelector(":scope > " + selector.split(", ").join(", :scope > "));
+    // Later columns are direct children and every one is conditional, so a gap
+    // is filled in place, before whichever cell comes next.
+    for (let i = 0; i < CELLS.length; i++) {
+      const [selector, column] = CELLS[i];
+      const cell = row.querySelector(":scope > " + selector);
       if (cell) {
         cell.setAttribute("role", "cell");
         setColumn(cell, column);
         continue;
       }
-      // Fill the gap in place so that counting cells and reading the column
-      // index give the same answer.
+      // Trailing columns need no filler — nothing after them can be shifted.
+      if (column > COLUMNS.length) continue;
+
       let anchor = null;
-      for (let j = i + 1; j < SLOTS.length && !anchor; j++) {
-        anchor = top.querySelector(
-          ":scope > " + SLOTS[j][0].split(", ").join(", :scope > ")
-        );
+      for (let j = i + 1; j < CELLS.length && !anchor; j++) {
+        anchor = row.querySelector(":scope > " + CELLS[j][0]);
       }
       const cellFiller = filler(column);
       if (anchor) anchor.insertAdjacentElement("beforebegin", cellFiller);
-      else top.appendChild(cellFiller);
+      else row.appendChild(cellFiller);
     }
 
-    // The description only exists while a row is expanded, so it is a trailing
-    // cell with no header — giving it one would shift nothing, but naming a
-    // column that is usually absent is worse than leaving it unnamed.
-    const description = row.querySelector(".spell-item__description");
-    if (description) {
-      description.setAttribute("role", "cell");
-      setColumn(description, COLUMNS.length + 1);
+    // Divs that are not cells, and separators, would each be miscounted as one.
+    for (const child of row.children) {
+      if (child.tagName === "HR" || child.matches(SEL_NON_CELL)) {
+        presentational(child);
+      }
     }
 
-    const list = row.closest(SEL_LIST);
+    const list = row.closest(SEL_LIST) || row.parentElement;
     if (list && markOnce(list, "spells-table-container")) {
       list.setAttribute("role", "table");
       list.setAttribute("aria-label", "Spells");
-      list.setAttribute("aria-colcount", String(COLUMNS.length + 1));
+      list.setAttribute("aria-colcount", String(COLUMN_COUNT));
       buildHeaderRow(list);
-      debug("spells", "table role applied to a " + SEL_LIST);
+      debug(
+        "spells",
+        "table role applied to ." + (list.className || "?").split(/\s+/).join(".") +
+          " visible: " + (list.offsetWidth > 0 && list.offsetHeight > 0)
+      );
     }
 
     // Wrappers between the list and its rows would sit illegally in between.
@@ -158,5 +175,16 @@
   window.setTimeout(() => {
     if (!validated && !skipped) return;
     debug("spells", "rows enhanced: " + validated + ", skipped: " + skipped);
+    // Rows matched but not one could be enhanced — the signature of a Roll20
+    // markup rename. Say so unconditionally; this is the only feature-side
+    // clue that survives with DEBUG off.
+    if (skipped && !validated) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        "[r20a11y-spells] " + skipped + " spell rows found but none could be " +
+          "turned into a table — the '" + SEL_NAME + "' selector has probably " +
+          "been renamed in Roll20's sheet bundle."
+      );
+    }
   }, 5000);
 })();
