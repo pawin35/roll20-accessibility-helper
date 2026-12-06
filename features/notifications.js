@@ -3,11 +3,13 @@
  *
  *   alt+shift+-   token movement/change announcements   (default OFF)
  *   alt+shift+=   chat and roll readout from others     (default ON)
+ *   alt+shift+0   turn announcements in battle          (default ON)
  *
  * Two kinds of automatic speech can be silenced: the battle grid's "moved to
  * …", "took damage: …" announcements (features/map-grid.js), and the chat's
  * readout of messages and rolls that come from other players
- * (features/vtt-chat.js). Both toggles persist in `chrome.storage.local` so
+ * (features/vtt-chat.js), plus the "Goblin's turn" line
+ * (features/turn-order.js). All toggles persist in `chrome.storage.local` so
  * the choice survives a reload.
  *
  * The state lives in the VTT top frame, where both consumers run. The keys are
@@ -23,12 +25,13 @@
   const TOP_ORIGIN = "https://app.roll20.net";
   const SHEET_ORIGIN = "https://advanced-sheets.production.roll20preflight.net";
 
-  // "tokens" | "others" | "", matched on `event.code` so a non-US layout works.
+  // "tokens" | "others" | "turns" | "", matched on `event.code` so a non-US layout works.
   function toggleKey(event) {
     if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return "";
     const code = event.code || "";
     if (code === "Minus") return "tokens";
     if (code === "Equal") return "others";
+    if (code === "Digit0") return "turns";
     return "";
   }
 
@@ -69,17 +72,19 @@
   const STORAGE_KEYS = {
     tokens: "r20a11yTokenChanges",
     others: "r20a11yOthersReadout",
+    turns: "r20a11yTurnAnnouncements",
   };
 
-  const DEFAULTS = { tokens: false, others: true };
+  const DEFAULTS = { tokens: false, others: true, turns: true };
 
-  const state = { tokens: DEFAULTS.tokens, others: DEFAULTS.others };
+  const state = Object.assign({}, DEFAULTS);
 
-  // Read by features/map-grid.js and features/vtt-chat.js at event time, so the
+  // Read by features/map-grid.js, vtt-chat.js and turn-order.js at event time, so the
   // flag is consulted live rather than captured at load.
   window.Roll20A11y.notifications = {
     isTokenChangesOn: () => state.tokens,
     isOthersReadoutOn: () => state.others,
+    isTurnAnnouncementsOn: () => state.turns,
   };
 
   function read() {
@@ -116,8 +121,11 @@
   });
 
   function phrase(kind, on) {
-    const word =
-      kind === "tokens" ? "Token change announcements" : "Others' chat and roll readout";
+    const word = {
+      tokens: "Token change announcements",
+      others: "Others' chat and roll readout",
+      turns: "Turn announcements",
+    }[kind];
     return word + (on ? " on." : " off.");
   }
 
@@ -142,7 +150,7 @@
   window.addEventListener("message", (event) => {
     if (event.origin !== SHEET_ORIGIN) return;
     const kind = event.data && event.data.r20a11yToggle;
-    if (kind !== "tokens" && kind !== "others") return;
+    if (!Object.prototype.hasOwnProperty.call(STORAGE_KEYS, kind)) return;
     const source = event.source;
     toggle(kind, (text) => {
       try {

@@ -111,7 +111,8 @@ inside the character sheet's iframe. None of them move focus except
 
 `alt+A` / `alt+S` / `alt+Z` change the sheet's roll mode in place and say which
 mode you are now in. Focus does not move, so you can set the mode between one
-roll and the next without leaving what you were doing.
+roll and the next without leaving what you were doing. In a game session they
+work with the character sheet closed too.
 
 ### Quick dice — game session only
 
@@ -136,6 +137,7 @@ result is announced when it arrives.
 | `alt+H` | Adjust your hit points on a slider |
 | `alt+shift+H` | Speak your HP and AC |
 | `alt+shift+T` | Speak your remaining spell slots |
+| `alt+shift+K` | Speak your conditions, exhaustion, resources and hit dice |
 | `alt+shift+R` | Type a dice formula and roll it (`/r`) |
 | `alt+shift+E` | Open your character sheet, beep when it has loaded |
 
@@ -146,16 +148,18 @@ rolls, Escape closes without rolling. Each sends Roll20's macro form
 `alt+shift+S` → `%{Brother Lorian|perception}` and `alt+shift+D` →
 `%{Brother Lorian|death_save}`.
 
-`alt+shift+H` and `alt+shift+T` **send nothing** — they read your character out
+`alt+shift+H`, `alt+shift+T` and `alt+shift+K` **send nothing** — they read your character out
 of Roll20's own data model and speak the answer to you alone, so nothing appears
 in the chat log and the rest of the table is none the wiser:
 
 ```
 HP 12 out of 12, with 0 temp HP, AC is at 18.
 Spell slots. Level 1: 2 of 2. Level 3: 1 of 3.
+Prone, Poisoned. Exhaustion 1. Channel Divinity 1 of 2. Hit dice 0 of 1 d8.
 ```
 
-Levels you have no slots at are left out. Warlock pact slots are reported
+`alt+shift+K` always says "No conditions." when you have none; exhaustion is
+only mentioned from level 1 up. Levels you have no slots at are left out. Warlock pact slots are reported
 separately, and without a total, because the sheet does not store one.
 
 `alt+H` opens a slider over your hit points, from 0 to your maximum, starting
@@ -204,6 +208,34 @@ Unarmed Strike - attack roll +3           Unarmed Strike - damage 2 Bludgeoning
 Proficiency, ability modifiers and save DCs are all computed the way the sheet
 computes them, including expertise and half-proficiency.
 
+### Spells — game session only
+
+| Key | Does |
+| --- | --- |
+| `alt+Q` | Open your spell list and cast the chosen spell |
+| `alt+shift+Q` | Roll damage for your last attack or spell |
+
+The list holds your cantrips, then your prepared spells level by level:
+
+```
+Sacred Flame - cantrip
+Bless - level 1, concentration
+Shield - level 1, no slots left
+```
+
+A cantrip casts straight away. For a levelled spell, a second list asks which
+slot level to spend ("Level 1, 2 left"), showing only levels you still have
+slots at; it is skipped when there is only one. Roll20's own "Cast …" box is
+then answered for you, so it never takes focus, and a slot is spent exactly as
+casting from the sheet would. A spell with no slots left says so and casts
+nothing.
+
+`alt+shift+Q` rolls the damage for your newest roll card that has a Damage
+button, whether it came from `alt+Q`, `alt+W` or the sheet, and says "Rolling
+damage for Guiding Bolt." A spell's damage is rolled at the level it was cast
+at. If the attack was a critical hit, a short list asks whether to roll Crit
+Damage or ordinary Damage. Pressing it again rolls the damage again.
+
 ### Chat — game session only
 
 | Key | Does |
@@ -235,6 +267,22 @@ Library, Journal, Compendium, Jukebox, Collections, Announcements, Settings. The
 tab is announced by name when it opens, so you do not have to memorise which
 number is which.
 
+### Turn order — game session only
+
+| Key | Does |
+| --- | --- |
+| `alt+I` | Read the whole turn order |
+
+When the GM moves the Turn Tracker to the next turn, you hear whose turn it is
+and who is next: "Goblin's turn. You're next." On your own turn a short rising
+tone plays first, then "Your turn, Brother Lorian." Nothing is said while
+initiative is being rolled and the list is still sorting itself, or while the GM
+is not showing the tracker. `alt+I` reads the list from the current turn on:
+"Turn order. Goblin, current. Brother Lorian, you. Lair action." You hear exactly
+what the tracker shows a player: creatures the GM keeps hidden are left out, and
+one whose name the GM hides is read as "Unnamed creature". `alt+shift+0` turns
+the automatic line off (see Notifications).
+
 ### Map grid — game session only
 
 | Key | Does |
@@ -253,13 +301,15 @@ standing on.
 | --- | --- |
 | `alt+shift+-` | Turn token movement/change announcements on or off (**off** by default) |
 | `alt+shift+=` | Turn the readout of others' chat and rolls on or off (**on** by default) |
+| `alt+shift+0` | Turn the "whose turn" announcements on or off (**on** by default) |
 
 `alt+shift+-` controls the battle grid's spoken changes ("moved to F4", "took
 damage: …", "turned to face west") and their tone. The grid itself stays up to
 date either way — only the announcement is muted. `alt+shift+=` silences chat
 messages and roll results that come from **other** players, sounds included;
-your own messages and rolls are always read. Both choices persist across
-reloads.
+your own messages and rolls are always read. `alt+shift+0` silences the turn
+order's automatic line and tone; `alt+I` still reads the list. All three choices
+persist across reloads.
 
 ### Ready signal
 
@@ -296,13 +346,19 @@ Each message is now collapsed to **one line** — who, and either what they said
 or the roll with its full breakdown:
 
 ```
-Brother Lorian: Strength Check, with advantage. 1d20, 15, Strength +1. Total 16.
+Brother Lorian: Strength Check, with advantage: 16 and 9. 1d20, 15, Strength +1. Total 16.
 Punnaphoj: rolling 2d8+3, dice 7 and 4, total 14.
 izatea (GM): ไหนลองแชทดูหน่อย
 ```
 
 The character's name is used when there is one, falling back to the account
-name. Nothing changes visually — the page looks exactly as it did.
+name. On advantage or disadvantage both rolls are said, in the order rolled,
+before the breakdown of the one kept. Nothing changes visually — the page looks
+exactly as it did.
+
+A roll card's buttons — Damage, Crit Damage, a weapon mastery — follow its line
+as ordinary buttons ("Damage, Longsword (One-Handed)"), reachable with Tab or
+your screen reader's button navigation, and pressing one rolls it.
 
 New messages are announced as they arrive. Reloading a campaign does **not**
 replay its history at you, and Roll20's habit of occasionally handling a sheet
@@ -464,7 +520,8 @@ Contributor notes, including the traps that produced real bugs, are in
   the chat and sidebar work but not the sheet-panel tables.
 - **Collapsing a chat message to one line hides what is inside it.** Links and
   the "Details" disclosure within a message are no longer reachable by a screen
-  reader. That is the deliberate trade for one line per message.
+  reader. That is the deliberate trade for one line per message. A roll card's
+  Damage, Crit Damage and mastery buttons are the exception.
 - **Roll20 sometimes handles a sheet roll twice.** Its own notification sound
   still rings twice when that happens; nothing outside Roll20 can suppress it.
   The duplicate announcement is filtered out.

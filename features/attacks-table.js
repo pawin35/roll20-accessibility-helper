@@ -41,7 +41,10 @@
     window.Roll20A11y;
 
   const SEL_ROW = ".attack-item";
-  const SEL_LIST = ".attacks__list";
+  // A character's attacks are a `.draggable-list`; `.attacks__list` survives
+  // only on NPC sheets. Without a match the fallback below makes each row its
+  // own one-row table, so this must keep up with Roll20's list component.
+  const SEL_LIST = ".draggable-list, .attacks__list";
   const SEL_TITLE_WRAPPER = ".attack-item__title-wrapper";
   const SEL_TITLE_COL = ".attack-item__title-col";
   const SEL_TITLE_CHAT = ".attack-item__title-chat";

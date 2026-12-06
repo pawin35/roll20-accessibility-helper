@@ -3,12 +3,13 @@
  *
  * A row is a flat run of sibling divs:
  *
- *   .effect-item (also .effects__effect)
+ *   .effect-item
  *     .effect-item__title         toggle + name + chat button
  *     .effect-item__mod           "+2"
  *     .effect-item__affects       a <ul> of "Damage", "Ability Check", …
- *     .layout-flex--item-actions  edit / expand buttons
- *     hr
+ *     .effect-item__actions       edit / expand buttons
+ *
+ * inside `.combat-tab__effects .draggable-list > .draggable-list__item`.
  *
  * heard as "Rage / +2 / Damage, Ability Check, Saving Throw / editPencil /
  * chevrondown" with no structure. The section's own header names a "Mod" and
@@ -26,12 +27,12 @@
   const { debug, enhance, markOnce, presentational, setColumn } =
     window.Roll20A11y;
 
-  const SEL_ROW = ".combat__effects .effect-item";
-  const SEL_LIST = ".effects__list";
+  const SEL_ROW = ".combat-tab__effects .effect-item";
+  const SEL_LIST = ".draggable-list";
   const SEL_NAME = ".effect-item__title";
   const SEL_MOD = ".effect-item__mod";
   const SEL_AFFECTS = ".effect-item__affects";
-  const SEL_ACTIONS = ".layout-flex--item-actions";
+  const SEL_ACTIONS = ".effect-item__actions";
 
   const COLUMNS = ["Effect", "Mod", "Affects", "Actions"];
 

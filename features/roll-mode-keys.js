@@ -10,6 +10,12 @@
  * you want, and then finding your way back — for a setting you change between
  * one roll and the next. The shortcuts set it from wherever you are.
  *
+ * Two routes. With the sheet open, the radio is clicked, as below. With it
+ * closed (VTT only), the mode is saved into the character's `store` through
+ * `page/character-bridge.js`; the headless sheet worker picks it up. The store
+ * save replaces the whole record, so it is never used while the sheet is open
+ * and could be writing at the same moment.
+ *
  * Focus is never moved. `click()` alone would move it — Headless UI focuses the
  * clicked option as part of its roving-tabindex behaviour — so the option is
  * marked `data-r20a11y-no-focus` around the click, and `page/suppress-focus.js`
@@ -93,6 +99,33 @@
     // Selecting the option no longer moves focus into the frame — its focus is
     // suppressed by page/suppress-focus.js — so there is nothing to restore.
 
+    /**
+     * No sheet open: save the mode into the character's store instead, through
+     * the page-world bridge. The headless sheet worker picks it up, so the next
+     * roll uses it. Only on the VTT — `setRollMode` is not loaded on the
+     * character sheet page, where the sheet is always open anyway.
+     */
+    async function setModeInStore(value) {
+      const spoken = SPOKEN[value];
+      const { setRollMode, currentCharacterName } = window.Roll20A11y;
+      const name = currentCharacterName && currentCharacterName();
+      if (typeof setRollMode !== "function" || !name) {
+        announce("Could not set " + spoken + ".");
+        return;
+      }
+      const reply = await setRollMode(name, value);
+      if (reply && reply.ok) {
+        announce(spoken + ".");
+        return;
+      }
+      // A character freshly moved into a game has no store until its sheet has
+      // been opened once.
+      const hint =
+        reply && reply.error === "no-store" ? " Open the sheet once first." : "";
+      announce("Could not set " + spoken + "." + hint);
+      debug("rollmode", "store write failed: " + ((reply && reply.error) || "timeout"));
+    }
+
     document.addEventListener(
       "keydown",
       (event) => {
@@ -101,7 +134,7 @@
         event.preventDefault();
         const frame = sheetFrame();
         if (!frame || !frame.contentWindow) {
-          announce("Could not set " + SPOKEN[value] + ".");
+          setModeInStore(value);
           return;
         }
         try {

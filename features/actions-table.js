@@ -14,10 +14,11 @@
  *
  * A row is a flat run of sibling divs, heard as "Actions in Combat / chat /
  * Attack, Dash, Disengage / editPencil / chevrondown" with nothing tying a
- * value to its meaning. Each list also differs only by which section holds it
- * (.combat__actions, .combat__bonus-actions, .combat__reactions,
- * .combat__free-actions), so the table's accessible name is read back from the
- * section's own header rather than hard-coded per list.
+ * value to its meaning. All four lists sit in a `.combat-tab__actions` section
+ * (one class for all four since Roll20's 2026-12 COMBAT rewrite), each list a
+ * `.draggable-list` with its rows one `.draggable-list__item` down, so the
+ * table's accessible name is read back from the section's own header rather
+ * than hard-coded per list.
  *
  * The dice roll button (".action-item__buttons") sits *inside* the same wrapper
  * as the name. Left there it would be a button buried in the row header — table
@@ -33,12 +34,8 @@
   const { debug, enhance, labelFrom, markOnce, presentational, setColumn } =
     window.Roll20A11y;
 
-  const SEL_ROW =
-    ".combat__actions .action-item, " +
-    ".combat__bonus-actions .action-item, " +
-    ".combat__reactions .action-item, " +
-    ".combat__free-actions .action-item";
-  const SEL_LIST = ".actions__list";
+  const SEL_ROW = ".combat-tab__actions .action-item";
+  const SEL_LIST = ".draggable-list";
   const SEL_WRAPPER = ".action-item__drag-name-and-resources";
   const SEL_NAME = ".action-item__name-and-resources";
   const SEL_ROLL = ".action-item__buttons";

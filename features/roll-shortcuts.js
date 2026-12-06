@@ -7,6 +7,7 @@
  *   alt+shift+D   roll a death save directly
  *   alt+shift+H   speak the character's HP and AC
  *   alt+shift+T   speak the character's remaining spell slots
+ *   alt+shift+K   speak conditions, exhaustion, resources and hit dice
  *
  * A character's skill/ability is rolled by sending Roll20's macro form
  * `%{Character Name|attribute}` into the chat box. The character name is the
@@ -20,7 +21,7 @@
  * and dismisses. The initiative, death-save, and state shortcuts have no
  * dropdown and send straight away.
  *
- * H and T send nothing: they read the character model through
+ * H, T and K send nothing: they read the character model through
  * `Roll20A11y.requestCharacter` and speak the answer. H used to whisper itself
  * the numbers in chat, which needed the sheet worker running to resolve
  * `@{Name|hp}`, put a line in the log every time it was pressed, and told
@@ -57,7 +58,8 @@
   const SHEET_ORIGIN = "https://advanced-sheets.production.roll20preflight.net";
 
   /**
-   * "skill" | "ability" | "initiative" | "deathsave" | "state" | "slots" | "".
+   * "skill" | "ability" | "initiative" | "deathsave" | "state" | "slots" |
+   * "status" | "".
    * Matched on `event.code` so a non-US layout still works.
    */
   function rollKey(event) {
@@ -69,6 +71,7 @@
     if (code === "KeyD") return "deathsave";
     if (code === "KeyH") return "state";
     if (code === "KeyT") return "slots";
+    if (code === "KeyK") return "status";
     return "";
   }
 
@@ -255,7 +258,13 @@
   async function speakSlots() {
     const { error, data } = await readCharacter();
     if (error) return error;
-    return characterRolls.spellSlotText(data.integrants, data.spellSlots);
+    return characterRolls.spellSlotText(data.integrants, data.spellSlots, data.computed);
+  }
+
+  async function speakStatus() {
+    const { error, data } = await readCharacter();
+    if (error) return error;
+    return characterRolls.statusText(data.integrants, data.rest);
   }
 
   // --- Routing ----------------------------------------------------------
@@ -303,6 +312,10 @@
       speakSlots().then(replyDone);
       return;
     }
+    if (kind === "status") {
+      speakStatus().then(replyDone);
+      return;
+    }
     // A roll that goes straight to chat. Its result arrives in this frame's
     // log, so it is claimed for the frame the user is in before it is sent.
     claimNextAnnouncement(frame);
@@ -325,7 +338,7 @@
   window.addEventListener("message", (event) => {
     if (event.origin !== SHEET_ORIGIN) return;
     const kind = event.data && event.data.r20a11yRollShortcut;
-    if (!["skill", "ability", "initiative", "deathsave", "state", "slots"].includes(kind))
+    if (!["skill", "ability", "initiative", "deathsave", "state", "slots", "status"].includes(kind))
       return;
     doShortcut(kind, event.source);
   });

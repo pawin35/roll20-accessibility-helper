@@ -132,7 +132,7 @@
       return remoteModal.fail(frame, "Could not read your character's attacks.");
     }
 
-    const rows = characterRolls.attackRows(data.integrants);
+    const rows = characterRolls.attackRows(data.integrants, data.computed);
     if (!rows.length) return remoteModal.fail(frame, "You have no attacks.");
 
     // The character the rows were built for, so a roll cannot be sent as

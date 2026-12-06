@@ -13,9 +13,10 @@
  * Like `page/tabletop-bridge.js` this is a *dumb* bridge. It answers two
  * requests and does no interpretation:
  *
- *   r20a11yCharacterRequest  → r20a11yCharacterData    the raw integrants
- *   r20a11yOpenSheet         → r20a11yOpenSheetResult  open the sheet dialog
- *   r20a11ySetHp             → r20a11ySetHpResult      write current hit points
+ *   r20a11yCharacterRequest  → r20a11yCharacterData      the raw integrants
+ *   r20a11yOpenSheet         → r20a11yOpenSheetResult    open the sheet dialog
+ *   r20a11ySetHp             → r20a11ySetHpResult        write current hit points
+ *   r20a11ySetRollMode       → r20a11ySetRollModeResult  write the roll mode
  *
  * All the arithmetic (ability modifiers, proficiency, save DCs, damage) lives
  * in `lib/character-rolls.js` in the isolated world, where it is a pure
@@ -51,6 +52,11 @@
     "Proficiency": true,
     // "Spell Slot" holds the per-level slot totals Roll20 itself uses.
     "Spell Slot": true,
+    // The alt+shift+K status readout.
+    "Condition": true,
+    "Exhaustion": true,
+    "Resource": true,
+    "Hit Dice": true,
   };
 
   var SHEET_FRAME_ID = "advanced-charsheet-dialog__charsheet";
@@ -135,6 +141,58 @@
       }
     }
     return null;
+  }
+
+  /**
+   * Make sure the character's attributes are loaded, then run `then()`.
+   *
+   * Roll20 loads a character's attributes lazily: when its sheet opens, or when
+   * a token on the current page represents it. A character with neither has an
+   * empty `attribs` — no `store` at all — and every shortcut reading it failed
+   * until the sheet was opened. Verified live with Brother Lorian (copy), who
+   * had no token on the map. `initAttributesAndAbilities()` is Roll20's own
+   * loader (it attaches the Firebase binding and waits for the first value);
+   * ~1 s, once per character per page load. Guarded on `backboneFirebase` so
+   * it is never attached twice.
+   */
+  // Loads in flight, by character id. A second request arriving mid-load (say
+  // alt+S straight after alt+shift+K) must wait for the same load: by then
+  // `backboneFirebase` is already attached but `attribs` is still empty, so
+  // without this it read "no store" and failed. Seen live.
+  var loading = {};
+
+  function withAttributes(character, then) {
+    var attribs = character && character.attribs;
+    var id = character && (character.id || (character.get && character.get("id")));
+    if (id && loading[id]) {
+      loading[id].then(then);
+      return;
+    }
+    if (
+      !attribs ||
+      attribs.backboneFirebase ||
+      (attribs.models && attribs.models.length) ||
+      typeof character.initAttributesAndAbilities !== "function"
+    ) {
+      return then();
+    }
+    var load;
+    try {
+      load = Promise.resolve(character.initAttributesAndAbilities());
+    } catch (e) {
+      load = Promise.resolve();
+    }
+    var settled = load.then(
+      function () {},
+      function () {}
+    );
+    if (id) {
+      loading[id] = settled;
+      settled.then(function () {
+        delete loading[id];
+      });
+    }
+    settled.then(then);
   }
 
   /**
@@ -244,8 +302,44 @@
     // live hit points. Totals are derived in the isolated world.
     reply.spellSlots = (store && store.spellSlots) || null;
     reply.hitpoints = (store && store.hitpoints) || null;
+    // Hit dice spent live here (`usedHitDiceData`), not on the integrants.
+    reply.rest = (store && store.rest) || null;
     reply.meta = metaOf(character);
-    post({ r20a11yCharacterData: reply });
+    sheetComputed(character).then(function (computed) {
+      reply.computed = computed;
+      post({ r20a11yCharacterData: reply });
+    });
+  }
+
+  // The sheet's own numbers, from the headless sheet worker that is up from
+  // page load whether or not the sheet is open: `pb`, `level`, each
+  // `<ability>_mod` and `lvlN_slots_total` (all answered in ~2 ms, measured live). lib/character-rolls.js
+  // prefers these to its own arithmetic, which stays as the fallback — the
+  // arithmetic got the level wrong once (it read `totalLevel`, which is 1 on
+  // every Class Level integrant) and the sheet cannot.
+  var COMPUTED = ["pb", "level", "strength_mod", "dexterity_mod", "constitution_mod",
+    "intelligence_mod", "wisdom_mod", "charisma_mod"];
+  for (var slotLevel = 1; slotLevel <= 9; slotLevel++) COMPUTED.push("lvl" + slotLevel + "_slots_total");
+
+  function sheetComputed(character) {
+    var view = character.view;
+    var relay = view && (view.headlessRelay || view.relay);
+    if (!relay) return Promise.resolve(null);
+    var id = character.id || character.get("id");
+    return Promise.all(COMPUTED.map(function (property) {
+      return relayCall(relay, id, "getComputed", property, [], 800);
+    })).then(function (replies) {
+      var computed = {};
+      var any = false;
+      replies.forEach(function (r, i) {
+        var value = r && Number(r.result);
+        if (r && r.result !== undefined && r.result !== null && r.result !== "" && isFinite(value)) {
+          computed[COMPUTED[i]] = value;
+          any = true;
+        }
+      });
+      return any ? computed : null;
+    });
   }
 
   // --- Writing hit points ------------------------------------------------
@@ -361,6 +455,69 @@
     });
   }
 
+  // --- Writing the roll mode ---------------------------------------------
+  //
+  // The roll mode is `store.settings.rolls.mode`, and nothing computes or sets
+  // it: there is no relay `setComputed` for it. The sheet's own radio writes the
+  // store, and the headless worker re-reads the store when it changes — verified
+  // live: saving the store here with the sheet closed made the next check roll
+  // with disadvantage. Used only while the sheet is shut; with it open the
+  // isolated world clicks the radio instead (features/roll-mode-keys.js).
+  //
+  // ponytail: the save replaces the whole store value, so a worker write landing
+  // at the same instant would be lost. Only an open sheet writes, and this path
+  // never runs with one open. Upgrade: a relay setter, if Roll20 ever adds one.
+
+  var ROLL_MODES = { Advantage: true, Automatic: true, Disadvantage: true };
+
+  function storeModelOf(character) {
+    var models = character && character.attribs && character.attribs.models;
+    if (!models) return null;
+    for (var i = 0; i < models.length; i++) {
+      var attr = models[i].attributes || {};
+      if (attr.name === "store") return models[i];
+    }
+    return null;
+  }
+
+  function handleSetRollMode(request) {
+    var reply = { requestId: request.requestId || "", ok: false };
+    if (!ROLL_MODES[request.mode]) {
+      reply.error = "bad-mode";
+      return post({ r20a11ySetRollModeResult: reply });
+    }
+    var character = findCharacter(request.name);
+    if (!character) {
+      reply.error = "no-character";
+      return post({ r20a11ySetRollModeResult: reply });
+    }
+    var model = storeModelOf(character);
+    var cur = model && model.get && model.get("current");
+    if (!cur || typeof cur !== "object") {
+      reply.error = "no-store";
+      return post({ r20a11ySetRollModeResult: reply });
+    }
+    // A fresh object at every level on the path, so Backbone sees a change.
+    var settings = cur.settings || {};
+    var next = Object.assign({}, cur, {
+      settings: Object.assign({}, settings, {
+        rolls: Object.assign({}, settings.rolls, { mode: request.mode }),
+      }),
+    });
+    try {
+      model.save({ current: next });
+    } catch (e) {
+      reply.error = "save-failed";
+      return post({ r20a11ySetRollModeResult: reply });
+    }
+    var after = storeOf(character);
+    reply.mode =
+      (after && after.settings && after.settings.rolls && after.settings.rolls.mode) || "";
+    reply.ok = reply.mode === request.mode;
+    if (!reply.ok) reply.error = "not-saved";
+    post({ r20a11ySetRollModeResult: reply });
+  }
+
   function handleOpenSheet(request) {
     if (sheetIsOpen()) {
       return post({ r20a11yOpenSheetResult: { state: "already" } });
@@ -384,12 +541,21 @@
   window.addEventListener("message", function (event) {
     if (event.origin !== TOP_ORIGIN) return;
     var data = event.data || {};
-    if (data.r20a11yCharacterRequest) {
-      handleCharacterRequest(data.r20a11yCharacterRequest);
+    // Each store reader first makes sure the attributes are loaded.
+    var request = data.r20a11yCharacterRequest || data.r20a11ySetHp || data.r20a11ySetRollMode;
+    var handler = data.r20a11yCharacterRequest
+      ? handleCharacterRequest
+      : data.r20a11ySetHp
+        ? handleSetHp
+        : data.r20a11ySetRollMode
+          ? handleSetRollMode
+          : null;
+    if (handler) {
+      withAttributes(findCharacter(request.name), function () {
+        handler(request);
+      });
     } else if (data.r20a11yOpenSheet) {
       handleOpenSheet(data.r20a11yOpenSheet);
-    } else if (data.r20a11ySetHp) {
-      handleSetHp(data.r20a11ySetHp);
     }
   });
 })();

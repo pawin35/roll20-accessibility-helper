@@ -14,9 +14,10 @@
  * "Property" and a "Source" column (its "Name" column is visually hidden), so
  * those are reproduced as the table's column headers.
  *
- * Unlike the attacks list, the masteries list carries no class of its own —
- * it is a bare `.poly-list` — so it is located by `closest()` from a row. The
- * row has no nested `.poly-list`, so that lookup is unambiguous.
+ * The list carries no class of its own — it is Roll20's generic
+ * `.draggable-list`, rows one `.draggable-list__item` down — so it is located
+ * by `closest()` from a row. The row has no nested list, so that lookup is
+ * unambiguous.
  */
 (function () {
   "use strict";
@@ -24,8 +25,8 @@
   const { debug, enhance, markOnce, presentational, setColumn } =
     window.Roll20A11y;
 
-  const SEL_ROW = ".combat__masteries .weapon-mastery";
-  const SEL_LIST = ".poly-list";
+  const SEL_ROW = ".combat-tab__masteries .weapon-mastery";
+  const SEL_LIST = ".draggable-list";
   const SEL_NAME = ".weapon-mastery__item";
   const SEL_PROPERTY = ".weapon-mastery__property";
   const SEL_SOURCE = ".weapon-mastery__source";

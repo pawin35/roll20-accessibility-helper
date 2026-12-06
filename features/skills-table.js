@@ -6,13 +6,15 @@
  * row's roll button is named "Roll a Acrobatics check" — the bonus, the
  * governing ability and the proficiency state never reach a screen reader.
  *
- * Why ARIA roles and not a real <table>: the panel hangs off a five-level CSS
- * subgrid chain,
+ * Why ARIA roles and not a real <table>: the panel hangs off a CSS subgrid
+ * chain,
  *
- *   .skills__skillList (grid, 4 cols)
- *     > .poly-list > .list__list > .list__item   (subgrid)
- *       > .skill                                 (subgrid, spans all columns)
- *         > .skill__summary                      (subgrid, spans 3 columns)
+ *   .skill-panel
+ *     > .skill-panel__tab-header                 "Type / Mod / Bonus / Prof"
+ *     > .skill-panel__list
+ *       > .draggable-list > .draggable-list__item
+ *         > .skill                               (subgrid, spans all columns)
+ *           > .skill__summary                    (subgrid, spans 3 columns)
  *
  * and column alignment survives only through an unbroken chain of grid boxes.
  * A <tr> or <td> anywhere in there destroys the layout. Roles describe the
@@ -38,13 +40,13 @@
     setColumn,
   } = window.Roll20A11y;
 
-  const SEL_PANEL = ".skills__panel";
+  const SEL_PANEL = ".skill-panel";
   const SEL_ROW = ".skill";
   const SEL_NAME = ".skill__name";
   const SEL_ABILITY = ".skill__ability";
   const SEL_BONUS = ".skill__bonus";
   const SEL_PROFICIENCY = ".skill__proficiency";
-  const SEL_HEADER = ".skills__header";
+  const SEL_HEADER = ".skill-panel__tab-header";
   // The bonus number on its own. `.skill__bonus` also carries the proficiency
   // mirror, which belongs in its own column, not in the roll button's name.
   const SEL_NUMBER = ".advantaged-number";

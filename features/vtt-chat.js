@@ -37,8 +37,10 @@
  *
  * The trade this makes: anything interactive inside a message (a link, the
  * "Details" disclosure) is inside what gets hidden, and is no longer reachable
- * by a screen reader. That is deliberate — the point is one line per message —
- * but it is the thing to undo first if it turns out to matter.
+ * by a screen reader. That is deliberate — the point is one line per message.
+ * The one exception is a card's roll buttons (Damage, Crit Damage, a weapon
+ * mastery), which got a visually hidden stand-in after the line once the
+ * player asked for them: see addActions().
  *
  * --- Where the roll parsing lives ------------------------------------------
  *
@@ -249,6 +251,9 @@
   const SEL_INPUT = "#textchat-input textarea";
   const SEL_SEND = "#chatSendBtn";
   const LINE_CLASS = CLASS_PREFIX + "-chat-line";
+  // Our stand-ins for a card's buttons (Damage, Crit Damage, a weapon mastery).
+  const ACTION_CLASS = CLASS_PREFIX + "-chat-action";
+  const SEL_ROLL_ACTION = "button.dnd-2024__roll-action";
 
   // Long enough for Roll20 to finish rendering a roll's numbers, short enough
   // not to feel laggy. Also the window over which a burst — an attack and its
@@ -306,7 +311,7 @@
   function bodyText(msg) {
     const clone = msg.cloneNode(true);
     clone
-      .querySelectorAll(SEL_CHROME + ", ." + LINE_CLASS)
+      .querySelectorAll(SEL_CHROME + ", ." + LINE_CLASS + ", ." + ACTION_CLASS)
       .forEach((node) => node.remove());
     // `textContent` puts no separator at an element boundary, so a message
     // built out of block elements comes back welded together — Roll20's own
@@ -429,7 +434,12 @@
   function collapse(msg, line) {
     for (const child of Array.prototype.slice.call(msg.childNodes)) {
       if (child.nodeType === Node.ELEMENT_NODE) {
-        if (child.classList && child.classList.contains(LINE_CLASS)) continue;
+        if (
+          child.classList &&
+          (child.classList.contains(LINE_CLASS) || child.classList.contains(ACTION_CLASS))
+        ) {
+          continue;
+        }
         if (child.getAttribute("aria-hidden") !== "true") {
           child.setAttribute("aria-hidden", "true");
         }
@@ -441,6 +451,40 @@
       }
     }
     if (line) msg.appendChild(ourLine(line));
+    addActions(msg);
+  }
+
+  /**
+   * Screen-reader stand-ins for the card's own buttons.
+   *
+   * A card's Damage / Crit Damage / mastery buttons sit inside the `.sheetroll`
+   * that collapse() hides, so they were unreachable. Un-hiding them would put
+   * the card's pile of numbers back in the tree too, so instead each one gets a
+   * visually hidden button after our line — read in order, "line, then
+   * Damage, Longsword (One-Handed), button" — that presses the real one. The
+   * real button is looked up again on each press rather than held.
+   */
+  function addActions(msg) {
+    const buttons = msg.querySelectorAll(SEL_ROLL_ACTION);
+    if (!buttons.length) return;
+    const title = textOf(msg, ".header__title");
+    Array.prototype.forEach.call(buttons, (real, index) => {
+      const label = normalize(real.textContent) || "Roll";
+      const proxy = document.createElement("button");
+      proxy.type = "button";
+      proxy.className = CLASS_PREFIX + "-visually-hidden " + ACTION_CLASS;
+      proxy.textContent = title ? label + ", " + title : label;
+      proxy.addEventListener("click", () => {
+        const target = msg.querySelectorAll(SEL_ROLL_ACTION)[index];
+        if (!target) {
+          announce("That button is gone.");
+          return;
+        }
+        requestSound("roll");
+        target.click();
+      });
+      msg.appendChild(proxy);
+    });
   }
 
   // --- Sounds for other people's rolls ----------------------------------
@@ -1064,6 +1108,11 @@
   window.Roll20A11y.sendChatText = (text, before, success) => {
     sendText(text, speakHere, success || "");
   };
+
+  // Shared with features/damage-shortcut.js, whose press is a button click
+  // rather than a chat send, so noteSent() never sees it. Keyed: only the
+  // names in SOUNDS can play.
+  window.Roll20A11y.requestSound = requestSound;
 
   sweep();
 })();

@@ -1,9 +1,10 @@
 /**
  * Feature: table semantics for the spell lists on the SPELLS tab.
  *
- * One table per spell level — each level has its own `.spell-list` and its own
- * header row (`.spell-level__header-row`, a sibling), which is why "Add New 1st
- * Level Spell" sits between the lists rather than inside any table.
+ * One table per spell level — each level is its own sticky section holding a
+ * `.draggable-list` (rows one `.draggable-list__item` down), with the level's
+ * header in the section header beside it, which is why "Add New 1st Level
+ * Spell" sits between the lists rather than inside any table.
  *
  * A row is a flat run of sibling divs directly under `.spell-item`, the same
  * shape the COMBAT tab's attacks now use:
@@ -47,10 +48,11 @@
   const { debug, enhance, markOnce, presentational, setColumn } =
     window.Roll20A11y;
 
-  const SEL_LIST = ".spell-list";
-  const SEL_ROW = SEL_LIST + " .spell-item";
+  const SEL_LIST = ".draggable-list";
+  const SEL_ROW = ".full-screen-spells__body .spell-item";
   const SEL_NAME = ".spell-item__name-chips";
-  const SEL_HEADER = "[class*='spells__table-header']";
+  // The "Range / Hit / DC / Damage" captions in each level's section header.
+  const SEL_HEADER = ".full-screen-spells__sticky-section .section-header__header";
 
   const COLUMNS = ["Name", "Range", "Hit / DC", "Damage", "Actions"];
 
@@ -73,6 +75,20 @@
 
   let validated = 0;
   let skipped = 0;
+
+  // "Cantrips", "1st level", … read from the level's own section header, the way
+  // actions-table.js names its four lists, so each level is its own named
+  // table rather than nine tables all called "Spells". The level text has its
+  // own element: the main header around it also holds the slot pips.
+  function sectionLabel(list) {
+    const section = list.closest(".sticky-section");
+    const header =
+      section && section.querySelector(".full-screen-spells__sticky-header-level");
+    const text = header ? (header.textContent || "").replace(/\s+/g, " ").trim() : "";
+    // The header is a bare ordinal ("1st", shown as "1ST"); a table called
+    // "1st" says nothing, so it is read as "1st level".
+    return /^\d+(st|nd|rd|th)$/i.test(text) ? text + " level" : text;
+  }
 
   function buildHeaderRow(list) {
     const row = document.createElement("div");
@@ -147,12 +163,13 @@
     const list = row.closest(SEL_LIST) || row.parentElement;
     if (list && markOnce(list, "spells-table-container")) {
       list.setAttribute("role", "table");
-      list.setAttribute("aria-label", "Spells");
+      list.setAttribute("aria-label", sectionLabel(list) || "Spells");
       list.setAttribute("aria-colcount", String(COLUMN_COUNT));
       buildHeaderRow(list);
       debug(
         "spells",
-        "table role applied to ." + (list.className || "?").split(/\s+/).join(".") +
+        "table role applied: " + (sectionLabel(list) || "Spells") + " on ." +
+          (list.className || "?").split(/\s+/).join(".") +
           " visible: " + (list.offsetWidth > 0 && list.offsetHeight > 0)
       );
     }

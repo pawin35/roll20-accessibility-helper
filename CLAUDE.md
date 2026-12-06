@@ -36,10 +36,12 @@ native/                                  optional NVDA silencer (C#) + vendored 
 **`page/` is not `features/`.** Anything in there is registered with
 `"world": "MAIN"` and runs in Roll20's own JavaScript context: no `chrome.*`, no
 `window.Roll20A11y`, none of the isolated world's globals. It exists only for
-things that genuinely cannot be done from a content script — currently four
+things that genuinely cannot be done from a content script — currently five
 things: suppressing Roll20's chat beep on a roll, the battle-grid bridge (see
 below), which needs `Campaign`, a page-world-only object, the character-model
-bridge (`character-bridge.js`, which needs the same `Campaign`), and
+bridge (`character-bridge.js`, which needs the same `Campaign`), the
+turn-order bridge (`turn-order-bridge.js`, the Turn Tracker's list, also on
+`Campaign`), and
 suppressing a programmatic focus during synthetic activation
 (`suppress-focus.js` — see "Focus suppression" under Critical invariants).
 Reach for it last.
@@ -52,7 +54,7 @@ a page-world (`world: MAIN`) entry alongside their isolated-world one:
 |---|---|---|
 | `app.roll20.net/characters/sheet/*` | top | compendium drag-and-drop replacement, icon labels, the roll log and the "Last Result" box |
 | `app.roll20.net/editor/*` | top | the VTT: sidebar tabs, the text chat, roll-mode keys |
-| `app.roll20.net/editor/*` (`world: MAIN`) | top, page world | four shims: the chat-beep suppressor, the focus suppressor, the battle-grid bridge, and the character-model bridge |
+| `app.roll20.net/editor/*` (`world: MAIN`) | top, page world | five shims: the chat-beep suppressor, the focus suppressor, the battle-grid bridge, the character-model bridge, and the turn-order bridge |
 | `advanced-sheets.production.roll20preflight.net/*` (`all_frames`) | sheet | everything about the sheet itself |
 | `advanced-sheets.production.roll20preflight.net/*` (`world: MAIN`, `all_frames`) | sheet, page world | the focus suppressor (`suppress-focus.js`) |
 
@@ -79,8 +81,9 @@ Several files are listed in **more than one** entry and branch on
   split as the chat keys: the sheet half forwards the key, the top frame sends
   or opens the modal, and the "done" reply is the sheet's cue to take focus
   back.
-- `attack-shortcuts.js` / `open-sheet.js` — the same split again, for `alt+W` /
-  `alt+shift+W` and `alt+shift+E`.
+- `attack-shortcuts.js` / `spell-shortcuts.js` / `damage-shortcut.js` /
+  `open-sheet.js` / `turn-order.js` — the same split again, for `alt+W` /
+  `alt+shift+W`, `alt+Q`, `alt+shift+Q`, `alt+shift+E` and `alt+I`.
 
 All content scripts share one isolated-world global scope. `lib/core.js`
 publishes `window.Roll20A11y`; `lib/grid-geometry.js` adds `gridGeom` to it;
@@ -238,8 +241,12 @@ Facts that shaped the design, each learned the hard way:
   something that already has focus and fires no event.
 - **Stripping the focus trap's `tabindex` does not work**: the trap falls
   through to the close button. Verified, not assumed.
-- The **advantage/disadvantage** case needs no special handling: Roll20 renders
-  only the *kept* die, as a plain `1d20` with a single value.
+- On **advantage/disadvantage** the breakdown lists only the *kept* die, as a
+  plain `1d20` with a single value, but the card's header shows **both** rolls
+  as totals: `.dnd-2024__result--Advantage > .result__die > .die__total`, in
+  the order rolled, the kept one `.result__die--preferred`. `modeSuffix` reads
+  both, briefly: "Dexterity Check, with disadvantage: 5 and 3. 1d20, 1, …
+  Total 3." Asked for by the player, who otherwise never heard the other roll.
 - **`aria-modal="true"` blanks the rest of the page** for a screen reader while
   the drawer is genuinely open, including our own live region. Anything spoken
   has to wait until it is closed or hidden.
@@ -253,17 +260,28 @@ is the densest case, covered by four files:
 
 | Section | Row selector | List selector | Feature |
 |---|---|---|---|
-| Attacks | `.attack-item` | `.attacks__list` | `attacks-table.js` — the reference; do not change |
-| Actions / Bonus / Reactions / Free | `.action-item` | `.actions__list` | `actions-table.js` (one file, four lists) |
-| Weapon Masteries | `.weapon-mastery` | bare `.poly-list` (no class of its own) | `masteries-table.js` |
-| Effects | `.effect-item` | `.effects__list` | `effects-table.js` |
+| Attacks | `.attack-item` | `.draggable-list` (`.attacks__list` on NPC sheets) | `attacks-table.js` — the reference |
+| Actions / Bonus / Reactions / Free | `.combat-tab__actions .action-item` | `.draggable-list` | `actions-table.js` (one file, four lists) |
+| Weapon Masteries | `.combat-tab__masteries .weapon-mastery` | `.draggable-list` | `masteries-table.js` |
+| Effects | `.combat-tab__effects .effect-item` | `.draggable-list` | `effects-table.js` |
+
+Roll20's 2026-12-04 deploy rewrote the COMBAT tab, the SKILLS panel and the
+spell levels onto one shared `DraggableList` component: `.draggable-list >
+.draggable-list__item > <row>`, with hidden `.draggable-list__dropzone`s beside
+each row. Every per-section list class (`.actions__list`, `.effects__list`,
+`.attacks__list` for characters, `.spell-list`, the bare `.poly-list`) went at
+once, and the sections became `.combat-tab__*`. A list class missing from the
+sheet bundle's JS is the tell; the CSS still carries stale copies.
 
 Columns: actions `["Action", "Roll", "Details", "Actions"]`, masteries
 `["Name", "Property", "Source", "Actions"]`, effects `["Effect", "Mod",
-"Affects", "Actions"]`. The four action lists differ only by their section class
-(`.combat__actions`, `.combat__bonus-actions`, `.combat__reactions`,
-`.combat__free-actions`); the table's `aria-label` is read back from each
-section's own `.section-header__main-header` rather than hard-coded.
+"Affects", "Actions"]`. The four action lists share one section class,
+`.combat-tab__actions`, so the table's `aria-label` is read back from each
+section's own `.section-header__main-header` rather than hard-coded. Each
+spell level's table is named the same way (`spells-table.js`), but from
+`.full-screen-spells__sticky-header-level`: the main header around it also
+holds the slot pips. The text is a bare ordinal ("1st"), so it is read as
+"1st level".
 
 Decisions worth preserving:
 
@@ -378,6 +396,12 @@ Traps, all of which produced a wrong reading:
   sounds were requested per message before it, so a burst that was correctly
   *not read* still played every sound in it. The sound now travels in the queue
   beside the line so one guard covers both.
+- **A card's roll buttons get stand-ins.** The Damage / Crit Damage / mastery
+  buttons (`button.dnd-2024__roll-action`) are inside the hidden `.sheetroll`,
+  so `addActions()` appends a visually hidden `<button>` per real one after the
+  line ("Damage, Longsword (One-Handed)"), which plays `roll.mp3` and clicks the
+  real button, looked up again by index on each press. Excluded from
+  `bodyText` and skipped by `collapse` via `.r20a11y-chat-action`.
 - **If a message cannot be read, do not collapse it.** Collapsing hides
   everything and puts nothing back; leaving it raw is strictly better.
 - **A sheet roll is added to the log twice.** Verified on the live VTT: press a
@@ -619,7 +643,7 @@ always, in the sheet. Matched on `event.code`, so a non-US layout still works.
 | Key | Does | Page |
 |---|---|---|
 | `alt+O` | Re-read the "Last Result" box / the chat message at the cursor | both |
-| `alt+A` / `alt+S` / `alt+Z` | Advantage / Normal / Disadvantage | both |
+| `alt+A` / `alt+S` / `alt+Z` | Advantage / Normal / Disadvantage (VTT: sheet open or closed) | both |
 | `alt+1` … `alt+7` | Send `/r 1d4`, `1d6`, `1d8`, `1d10`, `1d12`, `1d20`, `1d100` | VTT |
 | `alt+shift+1` … `alt+shift+9` | Focus the *n*th visible sidebar tab's panel | VTT |
 | `alt+[` / `alt+]` | Previous / next chat message | VTT |
@@ -632,15 +656,30 @@ always, in the sheet. Matched on `event.code`, so a non-US layout still works.
 | `alt+H` | Adjust hit points on a slider, and tell the table | VTT |
 | `alt+shift+H` | Speak the character's HP and AC | VTT |
 | `alt+shift+T` | Speak the character's remaining spell slots | VTT |
+| `alt+shift+K` | Speak conditions, exhaustion, resources and hit dice | VTT |
 | `alt+W` / `alt+shift+W` | Open the attack-roll / attack-damage dropdown | VTT |
+| `alt+Q` | Open the spell list and cast the chosen spell | VTT |
+| `alt+shift+Q` | Roll damage for your newest card with a Damage button | VTT |
 | `alt+shift+E` | Open the character sheet, beep when it has loaded | VTT |
 | `alt+shift+R` | Prompt for a dice formula and roll it with `/r` | VTT |
 | `alt+shift+-` | Toggle token movement/change announcements (default off) | VTT |
 | `alt+shift+=` | Toggle the readout of others' chat and rolls (default on) | VTT |
+| `alt+shift+0` | Toggle the automatic "whose turn" line (default on) | VTT |
+| `alt+I` | Read the whole turn order | VTT |
 | `alt+M` | Focus the grid cell holding the current player's token | VTT |
 
 `alt+S` selects Roll20's control labelled **"Automatic"** but is spoken as
 **"Normal"**.
+
+The roll-mode keys take **two routes**. With the sheet open they click its
+radio, as they always have. With it closed (VTT only) they save
+`store.settings.rolls.mode` through `page/character-bridge.js`
+(`r20a11ySetRollMode`); there is no relay setter for it, and the headless sheet
+worker re-reads the store, so the next roll uses the new mode — verified live
+with the sheet shut. The store save replaces the whole record, so it is never
+used while the sheet is open and could be writing at the same instant. If the
+store still cannot be loaded (see "attributes are loaded lazily"), the key says
+to open the sheet once.
 
 The four chat-navigation keys and `alt+O` **never move focus** — they only
 speak. `alt+shift+<n>` and `alt+M` are the ones that do, deliberately.
@@ -692,7 +731,8 @@ death save, and state have no dropdown and send straight away:
 - `alt+shift+I` → `%{Name|initiative}`
 - `alt+shift+D` → `%{Name|death_save}`
 
-`alt+shift+H` (HP and AC) and `alt+shift+T` (spell slots) **send nothing**. They
+`alt+shift+H` (HP and AC), `alt+shift+T` (spell slots) and `alt+shift+K`
+(conditions, exhaustion, resources, hit dice) **send nothing**. They
 read the character model through `Roll20A11y.requestCharacter` and speak the
 answer — see "Reading the character" below.
 
@@ -751,8 +791,17 @@ attribute out of `Campaign.characters` and posts the raw integrants over;
 `Roll20A11y.requestCharacter(name)` in `lib/character-data.js`, shared with the
 HP and spell-slot readouts. That split is the
 same one the battle grid uses, and for the same reason — see
-`roll20-character-model.md` for the model itself. No sheet needs to be open:
-`Campaign.characters` and `store` are populated at game join.
+`roll20-character-model.md` for the model itself. No sheet needs to be open, but
+**attributes are loaded lazily**: Roll20 fills a character's `attribs` (and so
+its `store`) only when its sheet opens or a token on the current page
+represents it. A character with neither has an empty `attribs` until then. The
+bridge's `withAttributes()` calls Roll20's own `initAttributesAndAbilities()`
+in that case (~1 s, once per character per page load, guarded on
+`attribs.backboneFirebase`), which is why `requestCharacter`'s timeout is 4 s.
+A request arriving mid-load waits on the same load (`loading[id]`): the binding
+is attached at once but `attribs` fills ~1 s later, and alt+S pressed straight
+after alt+shift+K read "no store" in between.
+Found when the test character had no token on the map.
 
 Facts established live in campaign 21893368, each of which shaped the design:
 
@@ -784,8 +833,12 @@ Facts established live in campaign 21893368, each of which shaped the design:
   attack with `_enabled === false` **or** a non-empty `cascades`, which is
   exactly `cascadeFlags.size > 0`. Filtering is only safe *because* rows are
   named by `shortID`; with indices it would have shifted every row after it.
-- **Only two action names work.** `_damage`, `_dmg`, `_roll` and `_crit` are all
-  answered with *"…is not a supported action"*. Damage is `_attack_dmg`.
+- **Only three action names work.** `_damage`, `_dmg`, `_roll` and a bare
+  `_crit` are all answered with *"…is not a supported action"*. Damage is
+  `_attack_dmg`, and critical damage is `_attack_crit` (verified live: it posts
+  a "Crit Damage" card). Both raise the "Cast X" level box on a levelled
+  spell's attack without spending a slot, which is why `alt+shift+Q` presses
+  the card's button instead.
 - **An attack with no attack roll is still rollable.** "True Strike Bonus
   Damage" has `attack: null`, and `$1_attack` returns its damage card rather
   than erroring, so no index in the list is a dead end and none needs hiding.
@@ -800,14 +853,27 @@ Facts established live in campaign 21893368, each of which shaped the design:
   `{macros:{}}`. Neither is a route to the macro list; the only way to learn an
   action name is to send it and read the error.
 
+**Ask the sheet first.** The headless sheet worker (`character.view.headlessRelay`,
+up from page load with the sheet shut) answers `getComputed` for the sheet's own
+numbers in ~2 ms: `pb`, `level`, `strength_mod` … `charisma_mod`,
+`lvl1_slots_total` … `lvl9_slots_total`, and also `hp`, `ac`, `spell_save_dc`,
+`spell_attack_bonus`, `hit_dice`. Unknown names simply never answer (timeout).
+The bridge's `sheetComputed()` attaches the first four groups to every
+character reply as `computed`, and `lib/character-rolls.js` prefers them over
+its own arithmetic below, which stays as the fallback for a dead relay. This
+came out of two bugs found live on the level-20 cleric: the arithmetic read
+the level as 1 (so PB 2, "attack roll +3" against Roll20's +7, DCs 13 against
+17), and summed slot totals to "Level 3: 3 of 2". The sheet cannot get its own
+numbers wrong. `check-level.js` in the scratchpad covers both paths offline.
+
 The arithmetic, all validated against `test.json` and confirmed by the live
 rolls above (`Wisdom +3, Proficiency +2` for the `+5`; `1d8+3` for the damage):
 
 | Quantity | Rule |
 |---|---|
 | Ability score | `Ability Score` integrants: **two passes** — `Set Base` assigns, then `Modify` adds. One pass is order-dependent and the store interleaves them (a background `Modify` for Wisdom sits *before* the point-buy `Set Base` that would wipe it). |
-| Proficiency bonus | `2 + floor((maxTotalLevel − 1) / 4)` over the `Class Level` integrants |
-| Attack roll | `mod(attack.abilityBonus) + PB + attack.bonus`, for `attack.type` of `Melee`/`Ranged` only |
+| Proficiency bonus | `2 + floor((level − 1) / 4)`. Level = per `classID`, the highest `level` among its `Class Level` integrants (one per level gained), summed over classes. `totalLevel` is **not** the total: it is 1 on every integrant of the level-20 test character. |
+| Attack roll | `mod(attack.abilityBonus) + PB + attack.bonus` for `Melee`/`Ranged`; a `Spell Attack` (Guiding Bolt) carries only its type, so PB + the spellcasting ability's mod |
 | Save DC | `save.saveFormula` when present (`flatValue` + ability × multiplier + PB), otherwise `8 + PB + mod(spellcasting ability)`, walking `attack.parentID → Spell → parentID → Spellcasting` |
 | Save label | abbreviates **`save.saveAbility`** — the ability the *target* rolls, not the one that set the DC. That is why Sacred Flame reads "DEX 13" off a Wisdom caster. |
 | Damage | first `Damage` child: `_diceCount`d`diceSize` `+ _bonus + abilityMod`, where `ability` is `"auto"` (the attack's own ability), `"none"`, or a named one. No dice → the flat total alone, which is how Unarmed Strike reads "2". `damageType` appended when non-empty. |
@@ -841,6 +907,73 @@ exercised **offline against `test.json`** — which holds a real page-world
 snapshot of the reference character, store included — with no browser and no
 reload cycle. Do that before every hand-test; it is the only automated coverage
 in the repo.
+
+### Spell casting (`alt+Q`)
+
+`features/spell-shortcuts.js`. The same two-frame shape as the attack
+shortcuts, with rows from `characterRolls.spellRows`: cantrips, then prepared
+and always-prepared spells, by level. The macro is the sheet's own cast action,
+read out of the sheet bundle's macro dispatcher:
+
+```
+%{Name|repeating_spell-<cantrip|1..9>_<shortID>_spell}
+```
+
+The section must name the spell's level (`spell-cantrip`, `spell-1`, …) because
+Roll20 resolves the shortID inside `createSpellLevelData(level)`. `_output` is
+the other action and only posts the description.
+
+- **A cantrip casts outright.** A levelled spell makes Roll20 call
+  `dispatch.query`, which in the VTT is a **SweetAlert2** box in the top frame:
+  `.swal2-container` → `select.swal2-select` (values `"1"`…`"9"`, all nine
+  whatever slots are left, plus a disabled placeholder) and `.swal2-confirm`.
+  It then spends a slot of the chosen level if `useSpellSlotOnCast`.
+- **That box is answered for the user**, from a level picked in our own second
+  list (levels with slots left only; skipped when there is just one). The box
+  focuses its `<select>` on open, which would drag focus out of the sheet, so
+  `html.r20a11y-casting` hides it from before the macro is sent and a
+  one-shot observer sets the value and clicks OK. Measured: answered ~600 ms
+  after the send, no focus event, SweetAlert2 cleaned up after itself.
+- **`visibility: hidden`, never `display: none`.** Tried live: with
+  `display: none` the close animation never ends, SweetAlert2 never cleans up,
+  and every other child of `<body>` — `#vttbannercontainer` holds the chat, the
+  sheet and our live region — is left `aria-hidden="true"`. Only a page reload
+  recovered it.
+- **Slot totals on the test character are not what the store says.** Tempis's
+  store held `FIRST: 2` left while the sheet computed a level-1 maximum of 0 (no
+  `Spell Slot` integrants — the same gap `test.json` has), so
+  `lvl1_slots_expended` clamps to 0 and cannot restore slots. Setting
+  `lvl1_slots_total` to 2 (which adds a custom `lvl1-beacon-relay-spell-slots`
+  integrant) and then `lvl1_slots_expended` to 0 put it right. alt+Q decides
+  castable levels from `currentByLevel`, which is what Roll20 spends from.
+- Pact-magic slots are not offered as cast levels; Roll20's own cast spends
+  regular slots via `useSlotOfLevel`.
+
+### Damage for the last card (`alt+shift+Q`)
+
+`features/damage-shortcut.js`. Presses the Damage button on the newest of your
+own messages (`.you`) that has one, skipping past later cards without one, so a
+skill check after the attack does not get in the way. No "already rolled"
+tracking: rolling twice is allowed (Savage Attacker).
+
+- The button is `button.dnd-2024__roll-action[data-sheet-action="damage"]`.
+  Its `data-args` starts `normal:` for Damage and `critical:` for Crit Damage;
+  a save spell's (Sacred Flame) has no prefix at all, so anything not
+  `critical:` counts as Damage. A spell's args carry `spellLevel N`, so the
+  damage is rolled at the level it was cast at with no level box.
+- Roll20 adds the **Crit Damage** button only when a crit lands on the die that
+  counts (`preferred`) and the sheet's `rollDamageAutomatic` is off. With both
+  buttons the key asks, Crit Damage first.
+- Clicking the button from the top frame works with the sheet closed (verified
+  live); it is dispatched through a relay's `performAction`. The result took
+  **~1 s** warm and **~7 s** the first time, so the result claim is widened to
+  15 s (`claimNextAnnouncement(frame, ms)`). Any chat line arriving in that
+  window takes the claim.
+- It plays `roll.mp3` on the press through `Roll20A11y.requestSound`
+  (exported by `vtt-chat.js`), because a button click never passes the chat-box
+  send listeners, and says "Rolling damage for X." in the pressing frame.
+- `sortButtons` is checked offline by `check-damage.js` in the scratchpad,
+  lifted from the shipped file.
 
 ### Focus and the dialogs
 
@@ -1161,14 +1294,29 @@ Testing it needs the same reload-and-refresh as everything else, plus
 `bash native/install.sh` once — and again whenever `native/Program.cs` changes,
 because reloading the extension does **not** rebuild the host.
 
-### Reading the character (`alt+shift+H` / `alt+shift+T`)
+### Reading the character (`alt+shift+H` / `alt+shift+T` / `alt+shift+K`)
 
-Both speak, and neither sends:
+All three speak, and none sends:
 
 ```
 HP 12 out of 12, with 0 temp HP, AC is at 18.
 Spell slots. Level 1: 2 of 2. Level 3: 1 of 3.
+Prone, Poisoned. Exhaustion 1. Channel Divinity 1 of 2. Hit dice 0 of 1 d8.
 ```
+
+`alt+shift+K` (`characterRolls.statusText`) reads active `Condition`
+integrants (always said, "No conditions." when none), the `Exhaustion`
+integrant's `value` (only from 1 up), each `Resource` (`value` is what is left,
+`"full"` means the max; the max is `maxValueFormula.flatValue` and is left
+unsaid when the formula has anything else in it — and a `value` above that max
+is spoken as it is: Lorian's "Channel Divinity 4 of 2" is exactly what the
+sheet's own Resources panel shows, because Roll20 does not apply the class's
+`modifier` integrants ("Additional Channel Divinity",
+`modifications: {"maxValueFormula.flatValue": 4}`) to the displayed max; the
+player chose to match the sheet rather than the rules), and hit dice: totals from the
+`Hit Dice` integrants' `dieCount` per `dieSize`, spent from
+`store.rest.usedHitDiceData` (`{ "Cleric8": { dieSize, usedHitDice } }`), which
+the bridge now posts as `rest`.
 
 `alt+shift+H` used to whisper itself the numbers with
 `/w "Name" HP @{Name|hp} out of @{Name|hp|max} …`. That needed the sheet worker
@@ -1193,7 +1341,8 @@ and works with the sheet shut.
   2. Roll20's slot table indexed by caster level, which it uses when the
      character multiclasses.
 
-  We try (1) and fall back to (2) when it yields nothing, because a store whose
+  The sheet's own `lvlN_slots_total` (see "Ask the sheet first") wins over
+  both. We try (1) and fall back to (2) when it yields nothing, because a store whose
   `Spell Slot` integrants have not loaded would otherwise tell a Cleric they
   have no spell slots. **`test.json` is exactly that case** — it carries no
   `Spell Slot` integrants at all (it has dangling `childIDs` elsewhere too), so
@@ -1264,6 +1413,42 @@ The pure parts — reading HP out of a bridge reply, choosing the slider's top,
 wording the line — are covered offline by `check-hp.js` in the scratchpad, which
 lifts the functions out of the shipped file rather than copying them.
 
+### Turn order (automatic, `alt+I`, `alt+shift+0`)
+
+`page/turn-order-bridge.js` posts the Turn Tracker's whole raw list
+(`Campaign.get("turnorder")`, entry 0 is the current turn) on
+`change:turnorder` / `change:initiativepage` and on request, as
+`r20a11yTurnOrder { open, order: [{key, visible, name, custom, mine}] }`.
+`features/turn-order.js` does the wording.
+
+- **`visible` and `name` copy Roll20's own tracker for a non-GM**, read out of
+  vtt.bundle's turn tracker class. Custom entries (`id "-1"`, text in `custom`)
+  are always shown. A token entry is shown only if it is on
+  `Campaign.activePage()`, not on `gmlayer`/walls, and its character is not
+  `hidden`. A token Roll20 cannot find is still listed, without a name. The name
+  is shown only if `showplayers_name`, or `currentPlayerControls()` and
+  `playersedit_name`; otherwise the player sees just the picture, and we say
+  "Unnamed creature". Getting this wrong leaks the GM's hidden monsters, so
+  re-check it against the bundle if the tracker is rewritten.
+- **Only a rotation by one speaks.** Roll20's next turn splices entry 0 to the
+  end (previous turn is the reverse). While initiative is rolled the list
+  re-sorts after every roll; that is not a rotation and stays silent. `key` is
+  the token id, or `"-1:" + custom`, never `pr`, so a round counter's formula
+  bumping its number does not break the match. When the raw top is hidden from
+  players, nothing is said: a hidden creature is acting.
+- `open` is `initiativepage`, the GM showing the tracker. Nothing is spoken
+  while it is false, and opening or closing it is silent (the player's choice).
+  alt+I then says "The turn order is not shown."
+- Your own turn plays a rising C-E-G tone (523/659/784 Hz) before the line. The
+  line is **polite**. The player was offered assertive and kept the rule under
+  "two live regions" above.
+- `alt+shift+0` lives in `notifications.js` (`isTurnAnnouncementsOn`, default
+  on, `r20a11yTurnAnnouncements`). Off silences the tone too; alt+I still reads.
+- Testable as a player: `Campaign.set({turnorder, initiativepage})` without
+  `.save()` fires the events locally only. Restore the values afterwards.
+- The wording is checked offline by `check-turn-order.js` in the scratchpad,
+  lifted from the shipped file.
+
 ### Opening the sheet (`alt+shift+E`)
 
 `features/open-sheet.js`. `alt+E` is not usable — it is Chrome's own accelerator
@@ -1297,7 +1482,13 @@ character**, so mutating it is fine.
 
 For the VTT: campaign **21893368**, "DnD test win nut pond", launched from
 `https://app.roll20.net/editor/setcampaign/21893368`. Confirmed a **test room**,
-so chatting and rolling in it is fine. Its log already holds several dozen real
+so chatting and rolling in it is fine. Since 2026-12-06 its character is
+**Brother Lorian (copy)** (vault id 18604391), a level-20 Life Domain Cleric
+with slots at every level, 21 prepared spells and five Resources. It replaced
+Tempis (vault 18539970, now in no game), and the move used the campaign's last
+"Character Move". It has **no token on the map**, so its attributes are not loaded at page
+load (see "attributes are loaded lazily" under the attack shortcuts); the
+bridge loads them on the first shortcut. Its log already holds several dozen real
 messages of every shape — sheet rolls at normal/advantage/disadvantage, `/roll`
 dice, plain chat in Thai, a typo'd formula (`1dep`), system notices — which
 makes it a good corpus to run a formatter over without sending anything.

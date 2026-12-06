@@ -229,3 +229,11 @@ html:not(.r20a11y-roll-log-visible) [data-testid="test-roll-log-drawer"] {
   outline: 2px solid var(--r20a11y-focus);
   outline-offset: -2px;
 }
+
+/* alt+Q answers Roll20's "Cast <spell>" level box itself (spell-shortcuts.js).
+   visibility, not display: a hidden box cannot take focus either way, but
+   display:none stops SweetAlert2's close animation and it then never cleans up
+   the aria-hidden it put on the rest of the page. */
+html.r20a11y-casting .swal2-container {
+  visibility: hidden !important;
+}
