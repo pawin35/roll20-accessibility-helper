@@ -57,6 +57,8 @@
     "Exhaustion": true,
     "Resource": true,
     "Hit Dice": true,
+    // A spell attack's DC can come from one it `uses` (the sheet's `p`).
+    "Difficulty Class": true,
   };
 
   var SHEET_FRAME_ID = "advanced-charsheet-dialog__charsheet";
@@ -210,6 +212,17 @@
       if (!table.hasOwnProperty(key)) continue;
       var it = table[key];
       if (it && WANTED_TYPES[it.type]) list.push(it);
+    }
+    // A spell's Spellcasting is found through its source integrant (the
+    // integrant at the spell's `sourceID`: a Features, Class, Subclass…), which
+    // is none of the types above. Only its ids matter, so a stub of each is
+    // appended — after the wanted ones, so their order is untouched.
+    var stubbed = {};
+    for (var i = 0, n = list.length; i < n; i++) {
+      var src = list[i].type === "Spell" && table[list[i].sourceID];
+      if (!src || WANTED_TYPES[src.type] || stubbed[src._id]) continue;
+      stubbed[src._id] = true;
+      list.push({ _id: src._id, type: src.type, name: src.name, sourceID: src.sourceID, parentID: src.parentID });
     }
     return list;
   }
@@ -518,6 +531,135 @@
     post({ r20a11ySetRollModeResult: reply });
   }
 
+  // --- Free casts ----------------------------------------------------------
+  //
+  // A free cast (Magic Initiate, Fiendish Legacy) is a Resource the sheet only
+  // counts: Roll20's cast spends a slot of the cast level all the same
+  // (`useSlotOfLevel`: regular first, else pact) and never the resource. So
+  // after the macro cast: spend one use through the worker's own
+  // `repeating_resource` setter, wait for the cast's slot write to land, and
+  // put that slot back. Regular slots have a worker setter
+  // (`lvlN_slots_expended`); pact slots have none, so that pool is written to
+  // the store the way the roll-mode key writes it.
+
+  var SLOT_KEYS = ["CANTRIP", "FIRST", "SECOND", "THIRD", "FOURTH",
+    "FIFTH", "SIXTH", "SEVENTH", "EIGHTH", "NINTH"];
+  var SPEND_WAIT_MS = 15000;
+  var SPEND_POLL_MS = 150;
+
+  function resourceLeft(it) {
+    if (typeof it.value === "number") return it.value;
+    var max = it.maxValueFormula && it.maxValueFormula.flatValue;
+    return typeof max === "number" ? max : null;
+  }
+
+  function slotLeft(character, pool, key) {
+    var store = storeOf(character);
+    var slots = store && store.spellSlots && store.spellSlots[pool];
+    return slots && typeof slots[key] === "number" ? slots[key] : null;
+  }
+
+  function savePactSlots(character, key, value) {
+    var model = storeModelOf(character);
+    var cur = model && model.get && model.get("current");
+    if (!cur || typeof cur !== "object" || !cur.spellSlots) return false;
+    var pact = Object.assign({}, cur.spellSlots.currentPactByLevel);
+    pact[key] = value;
+    var next = Object.assign({}, cur, {
+      spellSlots: Object.assign({}, cur.spellSlots, { currentPactByLevel: pact }),
+    });
+    try {
+      model.save({ current: next });
+    } catch (e) {
+      return false;
+    }
+    return slotLeft(character, "currentPactByLevel", key) === value;
+  }
+
+  /** Wait for the cast to spend from `pool`, then put the slot back. */
+  function restoreSlot(character, relay, request, done) {
+    var level = request.level;
+    var key = SLOT_KEYS[level];
+    var before = request.before || {};
+    var pool = before.regular > 0 ? "currentByLevel" : before.pact > 0 ? "currentPactByLevel" : null;
+    if (!pool || !key) return done("none");
+    var was = pool === "currentByLevel" ? before.regular : before.pact;
+    var id = character.id || character.get("id");
+    var deadline = Date.now() + SPEND_WAIT_MS;
+
+    (function poll() {
+      var now = slotLeft(character, pool, key);
+      if (now === null || now >= was) {
+        if (Date.now() > deadline) return done("not-spent");
+        return setTimeout(poll, SPEND_POLL_MS);
+      }
+      if (pool === "currentPactByLevel") {
+        return done(savePactSlots(character, key, was) ? "pact" : "pact-failed");
+      }
+      relayCall(relay, id, "getComputed", "lvl" + level + "_slots_total", []).then(function (r) {
+        var total = r && Number(r.result);
+        if (!isFinite(total)) return done("regular-failed");
+        relayCall(relay, id, "setComputed", "lvl" + level + "_slots_expended", [String(total - was)])
+          .then(function (res) {
+            done(res ? "regular" : "regular-failed");
+          });
+      });
+    })();
+  }
+
+  function handleFreeCast(request) {
+    var reply = { requestId: request.requestId || "", ok: false };
+    var character = findCharacter(request.name);
+    var store = character && storeOf(character);
+    var all = store && store.integrants && store.integrants.integrants;
+    if (!all) {
+      reply.error = "no-store";
+      return post({ r20a11yFreeCastResult: reply });
+    }
+    var resource = null;
+    Object.keys(all).forEach(function (k) {
+      var it = all[k];
+      if (it && it.type === "Resource" && it.shortID === request.resource) resource = it;
+    });
+    var left = resource && resourceLeft(resource);
+    if (!(left > 0)) {
+      reply.error = "none-left";
+      return post({ r20a11yFreeCastResult: reply });
+    }
+
+    var id = character.id || character.get("id");
+    liveRelay(character).then(function (relay) {
+      if (!relay) {
+        reply.error = "no-relay";
+        return post({ r20a11yFreeCastResult: reply });
+      }
+      // setComputed answers with a *get* of the same args, which for this
+      // property is an error string even when the write took (verified live),
+      // so the write is confirmed by reading it back instead.
+      relayCall(relay, id, "setComputed", "repeating_resource", [request.resource, String(left - 1)])
+        .then(function () {
+          return relayCall(relay, id, "getComputed", "repeating_resource", [request.resource]);
+        })
+        .then(function (res) {
+          if (!res || Number(res.result) !== left - 1) {
+            reply.error = "not-spent";
+            return post({ r20a11yFreeCastResult: reply });
+          }
+          reply.ok = true;
+          reply.left = left - 1;
+          var useSlots = store.spellSlots && store.spellSlots.useSpellSlotOnCast;
+          if (!useSlots) {
+            reply.slot = "none";
+            return post({ r20a11yFreeCastResult: reply });
+          }
+          restoreSlot(character, relay, request, function (slot) {
+            reply.slot = slot;
+            post({ r20a11yFreeCastResult: reply });
+          });
+        });
+    });
+  }
+
   function handleOpenSheet(request) {
     if (sheetIsOpen()) {
       return post({ r20a11yOpenSheetResult: { state: "already" } });
@@ -542,14 +684,17 @@
     if (event.origin !== TOP_ORIGIN) return;
     var data = event.data || {};
     // Each store reader first makes sure the attributes are loaded.
-    var request = data.r20a11yCharacterRequest || data.r20a11ySetHp || data.r20a11ySetRollMode;
+    var request =
+      data.r20a11yCharacterRequest || data.r20a11ySetHp || data.r20a11ySetRollMode || data.r20a11yFreeCast;
     var handler = data.r20a11yCharacterRequest
       ? handleCharacterRequest
       : data.r20a11ySetHp
         ? handleSetHp
         : data.r20a11ySetRollMode
           ? handleSetRollMode
-          : null;
+          : data.r20a11yFreeCast
+            ? handleFreeCast
+            : null;
     if (handler) {
       withAttributes(findCharacter(request.name), function () {
         handler(request);

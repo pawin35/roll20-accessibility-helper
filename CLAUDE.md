@@ -837,8 +837,19 @@ Facts established live in campaign 21893368, each of which shaped the design:
   `_crit` are all answered with *"…is not a supported action"*. Damage is
   `_attack_dmg`, and critical damage is `_attack_crit` (verified live: it posts
   a "Crit Damage" card). Both raise the "Cast X" level box on a levelled
-  spell's attack without spending a slot, which is why `alt+shift+Q` presses
-  the card's button instead.
+  spell's attack without spending a slot (`y9e`), which is why `alt+shift+Q`
+  presses the card's button instead.
+- **`_attack` on a levelled spell's attack is a full cast.** The bundle's `v9e`
+  raises the same level box *and* spends a slot of the answered level
+  (`useSlotOfLevel`), for any Attack whose ancestor Spell (`findParentOfType`)
+  is above cantrip — 10 of Vex's 18 rows. Left alone, the box opened visibly in
+  the top frame and took focus. So `attackRows` gives such a row a `spell`
+  (`castLevels`, `freeCasts`, `damageLevels`), and `features/attack-shortcuts.js`
+  routes it through `lib/spell-cast.js`, shared with alt+Q: alt+W gets alt+Q's
+  free-cast / slot-level choice; alt+shift+W offers the levels with a slot
+  left, takes a lone one without asking, and falls back to the spell's own
+  level when none has a slot (damage spends nothing). Row labels are
+  unchanged, and unprepared spells' attacks stay listed, as on the sheet.
 - **An attack with no attack roll is still rollable.** "True Strike Bonus
   Damage" has `attack: null`, and `$1_attack` returns its damage card rather
   than erroring, so no index in the list is a dead end and none needs hiding.
@@ -874,7 +885,8 @@ rolls above (`Wisdom +3, Proficiency +2` for the `+5`; `1d8+3` for the damage):
 | Ability score | `Ability Score` integrants: **two passes** — `Set Base` assigns, then `Modify` adds. One pass is order-dependent and the store interleaves them (a background `Modify` for Wisdom sits *before* the point-buy `Set Base` that would wipe it). |
 | Proficiency bonus | `2 + floor((level − 1) / 4)`. Level = per `classID`, the highest `level` among its `Class Level` integrants (one per level gained), summed over classes. `totalLevel` is **not** the total: it is 1 on every integrant of the level-20 test character. |
 | Attack roll | `mod(attack.abilityBonus) + PB + attack.bonus` for `Melee`/`Ranged`; a `Spell Attack` (Guiding Bolt) carries only its type, so PB + the spellcasting ability's mod |
-| Save DC | `save.saveFormula` when present (`flatValue` + ability × multiplier + PB), otherwise `8 + PB + mod(spellcasting ability)`, walking `attack.parentID → Spell → parentID → Spellcasting` |
+| Save DC | first of: `save.saveFlat`; a `Difficulty Class` integrant the attack `uses`; `save.saveFormula` (`flatValue` + ability × multiplier + PB) + `save.bonus`; the Spellcasting's `saveOverride`; else `8 + PB + mod + saveBonus + save.bonus` |
+| Spellcasting | the sheet's `p`/`P`, in `spellcastingFor`: a `Difficulty Class`/`Spellcasting` integrant in the attack's `relations` as `uses`; else by `sourceID` — the Spellcasting sharing the spell's `sourceID` or under the spell's source integrant, else sharing that source's `sourceID`; else none (no ability, as on the sheet). The source integrant is a Features/Class/Subclass, none of the bridge's `WANTED_TYPES`, so `integrantsOf` appends a stub of each spell's (ids only); without it every spell resolved to no ability and read PB alone. Never `parentID`: a Magic Initiate spell hangs off a list feature and that walk fell back to the headline class. Its `attackBonusOverride` wins a spell attack outright; `attackBonus` adds. Roll Bonus integrants (item effects) are not applied |
 | Save label | abbreviates **`save.saveAbility`** — the ability the *target* rolls, not the one that set the DC. That is why Sacred Flame reads "DEX 13" off a Wisdom caster. |
 | Damage | first `Damage` child: `_diceCount`d`diceSize` `+ _bonus + abilityMod`, where `ability` is `"auto"` (the attack's own ability), `"none"`, or a named one. No dice → the flat total alone, which is how Unarmed Strike reads "2". `damageType` appended when non-empty. |
 
@@ -946,8 +958,38 @@ the other action and only posts the description.
   `lvl1_slots_total` to 2 (which adds a custom `lvl1-beacon-relay-spell-slots`
   integrant) and then `lvl1_slots_expended` to 0 put it right. alt+Q decides
   castable levels from `currentByLevel`, which is what Roll20 spends from.
-- Pact-magic slots are not offered as cast levels; Roll20's own cast spends
-  regular slots via `useSlotOfLevel`.
+- **Pact slots count as castable.** Roll20's `useSlotOfLevel` spends a
+  regular slot at the chosen level, and a pact slot (`currentPactByLevel`)
+  when the regular pool there is empty. So a level's slots left are the sum of
+  both, and a Warlock's levelled spells offer only the pact level. Ignoring the
+  pact pool made every Warlock spell read "no slots left" (1.54.2, Vex
+  Ashborne in campaign 22284621).
+- **`useSpellSlotOnCast` off means nothing is spent**, so `castLevelsFor`
+  then offers every level from the spell's own up as "Level N" with no count,
+  and never says "no slots left". Roll20 also rewrites that flag itself: the
+  sheet's upcast dialog (`je` in the bundle) sets it to
+  `generalSpellSettings.useSlotAlwaysPrepared` (default **false**) when it
+  shows an always-prepared spell, and to `useSlotDefault` otherwise, and the
+  store keeps whichever it was last. Read it from the store at press time;
+  never assume it.
+- The level box and the cast choice live in **`lib/spell-cast.js`**
+  (`castWithLevel`, `castSpell`), shared by alt+Q and alt+W / alt+shift+W.
+- **Free casts are ours to spend.** Magic Initiate, a species' Fiendish
+  Legacy and the like are `Resource` integrants naming the spell in
+  `relations` (`{ <spell _id>: "usedBy" }`); the sheet only shows the count
+  beside the spell. Every Roll20 cast route — `_spell` (`b9e`), the spell's
+  `_attack` (`v9e`) and the sheet's own button — calls `useSlotOfLevel` and
+  never touches the resource. So "Free cast, X, 1 left" (listed first in the
+  level list) casts at the spell's own level as usual, and once the level box
+  is answered `r20a11yFreeCast` spends one use through the worker setter
+  `repeating_resource` (`[shortID, value]`), waits for the cast's slot write
+  to land in the store, and gives that slot back: `lvlN_slots_expended` for
+  a regular slot, a store save (as the roll-mode key does) for a pact slot,
+  which has no setter. When the level has no slot at all nothing is spent
+  and nothing is given back. **`setComputed` replies with a `getComputed` of
+  the same args**, which for `repeating_resource` is an error string even
+  when the write took, so the write is confirmed by reading it back.
+  Verified live: 1 → 0 → 1 on Vex's Hellish Rebuke, worker and store both.
 
 ### Damage for the last card (`alt+shift+Q`)
 
@@ -1350,9 +1392,14 @@ and works with the sheet shut.
   with synthesised ones.
 - **Levels with no slots are omitted**, which is also what the sheet does — its
   table lookup drops zero entries before returning.
-- **Warlock pact slots** are a separate pool (`currentPactByLevel`) whose total
-  this does not compute, so only what is left is spoken: "Pact magic: 2 at level
-  3." Reporting them without a total beats dropping them silently.
+- **Warlock pact slots** are a separate pool: left in `currentPactByLevel`,
+  totals from the `Spell Slot` integrants the sheet types as pact (the slot's
+  `_slotType`, or else the `casterType` of the `Spellcasting` sharing its
+  `sourceID`). The sheet has no `getComputed` for them. Pact slots are kept
+  out of the regular totals, and cascaded ("Overwrite") slots are dropped: a
+  level-3 Warlock still carries its level-1 slots, overwritten. Spoken as
+  "Pact magic, level 2: 0 of 2." A new character's pact pool starts at 0
+  until its first rest, and the sheet shows it empty too.
 
 Readouts are announced in **whichever frame the key was pressed**: `replyDone`
 carries the line down to the sheet frame as `r20a11ySay`, the same way the chat

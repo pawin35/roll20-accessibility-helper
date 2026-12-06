@@ -40,6 +40,7 @@
     currentCharacterName,
     requestCharacter,
     remoteModal,
+    spellCast,
   } = window.Roll20A11y;
 
   const TOP_ORIGIN = "https://app.roll20.net";
@@ -132,7 +133,7 @@
       return remoteModal.fail(frame, "Could not read your character's attacks.");
     }
 
-    const rows = characterRolls.attackRows(data.integrants, data.computed);
+    const rows = characterRolls.attackRows(data.integrants, data.computed, data.spellSlots);
     if (!rows.length) return remoteModal.fail(frame, "You have no attacks.");
 
     // The character the rows were built for, so a roll cannot be sent as
@@ -149,10 +150,35 @@
         value: row.id,
       })),
       onCommit: (value) => {
-        sendChat(
-          "%{" + rollAs + "|repeating_attack_" + value + "_" + actionFor(kind) + "}"
-        );
+        const row = rows.find((r) => r.id === value);
+        const send = () =>
+          sendChat("%{" + rollAs + "|repeating_attack_" + value + "_" + actionFor(kind) + "}");
+        if (!row || !row.spell) return send();
+        rollSpellAttack(kind, row.spell, rollAs, frame, send, data.spellSlots);
       },
+    });
+  }
+
+  /**
+   * An attack hanging off a levelled spell makes Roll20 raise its "Cast X"
+   * level box (`lib/spell-cast.js` answers it, hidden). The attack roll is a
+   * full cast there — a slot is spent — so it gets alt+Q's choice, free casts
+   * included. Damage spends no slot, only sets the level: the levels with a
+   * slot left, taken without asking when there is one (the spell's own level
+   * when there are none, see `attackSpell`).
+   */
+  function rollSpellAttack(kind, spell, rollAs, frame, send, spellSlots) {
+    if (kind === "attack") {
+      return spellCast.castSpell({ frame, rollAs, spell, send, spellSlots });
+    }
+    const levels = spell.damageLevels;
+    if (levels.length === 1) return spellCast.castWithLevel(levels[0], frame, send);
+    remoteModal.open({
+      frame,
+      title: spell.name + " damage",
+      label: "Choose the level it was cast at",
+      items: levels.map((level) => ({ display: "Level " + level, value: String(level) })),
+      onCommit: (value) => spellCast.castWithLevel(Number(value), frame, send),
     });
   }
 
